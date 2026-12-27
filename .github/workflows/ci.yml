@@ -33,5 +33,10 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Run Semgrep SAST
+        run: |
+          python -m pip install semgrep
+          semgrep scan --config auto --error app/
+
       - name: Run tests
         run: python -m pytest -v
