@@ -5,7 +5,9 @@ set -euo pipefail
 
 NAMESPACE="devsecops"
 DEPLOYMENT="devsecops-api"
+CONTAINER="devsecops-api"
 IMAGE="ghcr.io/abhicyber100/devsecops-api"
+HEALTH_URL="http://127.0.0.1:8080/health"
 
 if [ -z "${1:-}" ]; then
     echo "Usage: ./scripts/deploy.sh <image-tag>"
@@ -13,44 +15,76 @@ if [ -z "${1:-}" ]; then
 fi
 
 IMAGE_TAG="$1"
+NEW_IMAGE="$IMAGE:$IMAGE_TAG"
 
-echo "[1/4] Updating Kubernetes deployment..."
-
-kubectl set image deployment/"$DEPLOYMENT" \
-    "$DEPLOYMENT"="$IMAGE:$IMAGE_TAG" \
-    -n "$NAMESPACE"
-
-echo "[2/4] Waiting for deployment rollout..."
-
-if ! kubectl rollout status deployment/"$DEPLOYMENT" \
+# Capture the currently deployed image
+PREVIOUS_IMAGE=$(kubectl get deployment "$DEPLOYMENT" \
     -n "$NAMESPACE" \
-    --timeout=120s; then
+    -o jsonpath="{.spec.template.spec.containers[?(@.name=='$CONTAINER')].image}")
 
-    echo "[ERROR] Deployment failed!"
-    echo "[3/4] Rolling back to previous revision..."
-
-    if kubectl rollout undo deployment/"$DEPLOYMENT" \
-        -n "$NAMESPACE"; then
-
-        echo "[4/4] Verifying rollback..."
-
-        if kubectl rollout status deployment/"$DEPLOYMENT" \
-            -n "$NAMESPACE" \
-            --timeout=120s; then
-            echo "[SUCCESS] Rollback completed."
-        else
-            echo "[CRITICAL] Rollback verification failed!"
-        fi
-    else
-        echo "[CRITICAL] Rollback command failed!"
-    fi
-
+if [ -z "$PREVIOUS_IMAGE" ]; then
+    echo "[ERROR] Could not determine current image."
     exit 1
 fi
 
-echo "[3/4] Deployment successful!"
+echo "[INFO] Current image: $PREVIOUS_IMAGE"
+echo "[INFO] New image: $NEW_IMAGE"
+
+# Rollback function
+rollback() {
+    echo "[ROLLBACK] Restoring previous image..."
+
+    if ! kubectl set image deployment/"$DEPLOYMENT" \
+        "$CONTAINER"="$PREVIOUS_IMAGE" \
+        -n "$NAMESPACE"; then
+        echo "[CRITICAL] Failed to restore previous image!"
+        exit 1
+    fi
+
+    if kubectl rollout status deployment/"$DEPLOYMENT" \
+        -n "$NAMESPACE" --timeout=120s; then
+        echo "[SUCCESS] Previous image restored."
+    else
+        echo "[CRITICAL] Rollback verification failed!"
+        exit 1
+    fi
+
+    exit 1
+}
+
+# Deploy new image
+echo "[1/4] Updating Kubernetes deployment..."
+
+if ! kubectl set image deployment/"$DEPLOYMENT" \
+    "$CONTAINER"="$NEW_IMAGE" \
+    -n "$NAMESPACE"; then
+    echo "[ERROR] Failed to update deployment."
+    exit 1
+fi
+
+# Wait for rollout
+echo "[2/4] Waiting for deployment rollout..."
+
+if ! kubectl rollout status deployment/"$DEPLOYMENT" \
+    -n "$NAMESPACE" --timeout=120s; then
+    echo "[ERROR] Deployment rollout failed!"
+    rollback
+fi
+
+# Application health check
+echo "[3/4] Running application health check..."
+
+if ! curl --fail --silent --show-error "$HEALTH_URL"; then
+    echo
+    echo "[ERROR] Application health check failed!"
+    rollback
+fi
+
+# Deployment successful
+echo
+echo "[4/4] Deployment successful!"
 
 kubectl get pods -n "$NAMESPACE"
 
-echo "[4/4] Deployment completed successfully!"
+echo "[SUCCESS] Deployment completed successfully!"
 
