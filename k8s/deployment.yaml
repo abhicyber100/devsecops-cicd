@@ -3,8 +3,6 @@ kind: Deployment
 metadata:
   name: devsecops-api
   namespace: devsecops
-  labels:
-    environment: gitops-test
 spec:
   replicas: 1
   selector:
