@@ -9,6 +9,7 @@ on:
 permissions:
   contents: read
   packages: write
+  id-token: write
 
 jobs:
   test:
@@ -154,3 +155,14 @@ jobs:
           IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/devsecops-api
           docker tag devsecops-api:${{ github.sha }} $IMAGE_NAME:${{ github.sha }}
           docker push $IMAGE_NAME:${{ github.sha }}
+
+      - name: Install Cosign
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: sigstore/cosign-installer@v4.0.0
+
+      - name: Sign Docker image with Cosign
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/devsecops-api
+        run: |
+          cosign sign --yes $IMAGE_NAME:${{ github.sha }}
