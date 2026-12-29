@@ -1,4 +1,3 @@
-
 #!/bin/bash
 
 set -euo pipefail
@@ -7,7 +6,19 @@ NAMESPACE="devsecops"
 DEPLOYMENT="devsecops-api"
 CONTAINER="devsecops-api"
 IMAGE="ghcr.io/abhicyber100/devsecops-api"
-HEALTH_URL="http://127.0.0.1:8080/health"
+LOCAL_PORT=18080
+HEALTH_URL="http://127.0.0.1:${LOCAL_PORT}/health"
+
+PORT_FORWARD_PID=""
+
+cleanup() {
+    if [ -n "$PORT_FORWARD_PID" ]; then
+        kill "$PORT_FORWARD_PID" 2>/dev/null || true
+        wait "$PORT_FORWARD_PID" 2>/dev/null || true
+    fi
+}
+
+trap cleanup EXIT
 
 if [ -z "${1:-}" ]; then
     echo "Usage: ./scripts/deploy.sh <image-tag>"
@@ -17,7 +28,6 @@ fi
 IMAGE_TAG="$1"
 NEW_IMAGE="$IMAGE:$IMAGE_TAG"
 
-# Capture the currently deployed image
 PREVIOUS_IMAGE=$(kubectl get deployment "$DEPLOYMENT" \
     -n "$NAMESPACE" \
     -o jsonpath="{.spec.template.spec.containers[?(@.name=='$CONTAINER')].image}")
@@ -30,7 +40,6 @@ fi
 echo "[INFO] Current image: $PREVIOUS_IMAGE"
 echo "[INFO] New image: $NEW_IMAGE"
 
-# Rollback function
 rollback() {
     echo "[ROLLBACK] Restoring previous image..."
 
@@ -52,7 +61,6 @@ rollback() {
     exit 1
 }
 
-# Deploy new image
 echo "[1/4] Updating Kubernetes deployment..."
 
 if ! kubectl set image deployment/"$DEPLOYMENT" \
@@ -62,7 +70,6 @@ if ! kubectl set image deployment/"$DEPLOYMENT" \
     exit 1
 fi
 
-# Wait for rollout
 echo "[2/4] Waiting for deployment rollout..."
 
 if ! kubectl rollout status deployment/"$DEPLOYMENT" \
@@ -71,20 +78,35 @@ if ! kubectl rollout status deployment/"$DEPLOYMENT" \
     rollback
 fi
 
-# Application health check
-echo "[3/4] Running application health check..."
+echo "[3/4] Starting temporary port-forward..."
 
-if ! curl --fail --silent --show-error "$HEALTH_URL"; then
-    echo
+kubectl port-forward deployment/"$DEPLOYMENT" \
+    -n "$NAMESPACE" "${LOCAL_PORT}:8000" \
+    >/tmp/devsecops-port-forward.log 2>&1 &
+
+PORT_FORWARD_PID=$!
+
+READY=false
+
+for i in {1..20}; do
+    if curl --fail --silent "$HEALTH_URL" >/dev/null; then
+        READY=true
+        break
+    fi
+    sleep 1
+done
+
+if [ "$READY" != "true" ]; then
     echo "[ERROR] Application health check failed!"
+    cat /tmp/devsecops-port-forward.log
     rollback
 fi
 
-# Deployment successful
+echo "[SUCCESS] Application health check passed."
+
 echo
 echo "[4/4] Deployment successful!"
 
 kubectl get pods -n "$NAMESPACE"
 
 echo "[SUCCESS] Deployment completed successfully!"
-

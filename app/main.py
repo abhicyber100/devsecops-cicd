@@ -1,10 +1,7 @@
-
 from fastapi import FastAPI, Request
-from prometheus_fastapi_instrumentator import Instrumentator
 
 app = FastAPI(title="DevSecOps Demo API")
 
-Instrumentator().instrument(app).expose(app)
 
 @app.middleware("http")
 async def security_headers(request: Request, call_next):
@@ -25,4 +22,3 @@ def health():
 @app.get("/")
 def home():
     return {"message": "Welcome to DevSecOps CI/CD"}
-
