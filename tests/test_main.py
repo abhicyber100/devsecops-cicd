@@ -18,3 +18,10 @@ def test_home():
     assert response.json() == {
         "message": "Welcome to DevSecOps CI/CD"
     }
+
+def test_security_headers():
+    response = client.get("/")
+
+    assert response.headers["x-content-type-options"] == "nosniff"
+    assert response.headers["cross-origin-resource-policy"] == "same-origin"
+    assert response.headers["cache-control"] == "no-store"
