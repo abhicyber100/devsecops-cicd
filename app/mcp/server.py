@@ -7,9 +7,46 @@ from app.mcp.security import (
     ToolAuthorizationError,
     authorize_tool,
 )
+from app.mcp.validation import (
+    ToolInputValidationError,
+    validate_tool_arguments,
+)
 
 
-mcp = MCPServer("DevSecOps Security Server")
+TOOL_ARGUMENTS = {
+    "get_security_status": frozenset(),
+}
+
+
+class SecureMCPServer(MCPServer):
+    """MCP server with strict application-level input validation."""
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict,
+        context=None,
+    ):
+        allowed_arguments = TOOL_ARGUMENTS.get(name)
+
+        if allowed_arguments is not None:
+            try:
+                validate_tool_arguments(
+                    arguments,
+                    allowed_arguments=allowed_arguments,
+                )
+            except ToolInputValidationError:
+                log_tool_event(name, "rejected")
+                raise
+
+        return await super().call_tool(
+            name,
+            arguments,
+            context,
+        )
+
+
+mcp = SecureMCPServer("DevSecOps Security Server")
 
 
 def require_tool_authorization(tool_name: str):

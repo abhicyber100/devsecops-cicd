@@ -5,7 +5,10 @@ from app.mcp.security import (
     ToolAuthorizationError,
     authorize_tool,
 )
-from app.mcp.server import require_tool_authorization
+from app.mcp.server import (
+    mcp,
+    require_tool_authorization,
+)
 
 
 def test_allowed_tool_is_authorized():
@@ -64,3 +67,12 @@ def test_decorator_allows_authorized_tool():
         return "executed"
 
     assert safe_tool() == "executed"
+
+
+def test_only_approved_tools_are_registered():
+    registered_tools = {
+        tool.name
+        for tool in mcp._tool_manager.list_tools()
+    }
+
+    assert registered_tools == ALLOWED_TOOLS
