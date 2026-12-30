@@ -1,5 +1,5 @@
 
-name: FastAPI CI
+name: Application Security and AI Security Scans
 
 on:
   push:
@@ -13,8 +13,8 @@ permissions:
   id-token: write
 
 jobs:
-  test:
-    name: Run Python Tests
+  security:
+    name: Application Security and AI Security Scans
     runs-on: ubuntu-latest
 
     steps:
@@ -46,8 +46,8 @@ jobs:
           python -m pip install pip-audit
           pip-audit -r requirements.txt
 
-      - name: Run application tests
-        run: python -m pytest -v tests/test_main.py
+      - name: Run application and AI security tests
+        run: python -m pytest -v
 
       - name: Scan Kubernetes manifests with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
@@ -57,6 +57,41 @@ jobs:
           format: table
           exit-code: '1'
           severity: HIGH,CRITICAL
+
+      - name: Scan AI model artifacts with ModelScan
+        run: |
+          mkdir -p reports
+
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/workspace" \
+            -w /workspace \
+            python:3.12-slim \
+            sh -c '
+              pip install --no-cache-dir modelscan==0.8.8 || exit $?
+
+              modelscan scan \
+                -p /workspace \
+                -r json \
+                -o /workspace/reports/modelscan-report.json \
+                --show-skipped
+
+              scan_status=$?
+
+              if [ "$scan_status" -eq 3 ]; then
+                echo "::warning::No supported model artifacts found. ModelScan did not inspect any model files."
+                exit 0
+              fi
+
+              exit "$scan_status"
+            '
+
+      - name: Upload ModelScan report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modelscan-report
+          path: reports/modelscan-report.json
+          if-no-files-found: ignore
 
       - name: Build Docker image
         run: |
@@ -166,46 +201,4 @@ jobs:
           IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/devsecops-api
         run: |
           cosign sign --yes $IMAGE_NAME:${{ github.sha }}
-
-  llm_application_security:
-    name: LLM Application Security
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Run LLM application security tests
-        run: python -m pytest -v tests/test_ai_service.py
-
-  rag_security:
-    name: RAG Security
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt
-
-      - name: Run RAG security tests
-        run: python -m pytest -v tests/rag/
 
