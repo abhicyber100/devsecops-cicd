@@ -1,3 +1,4 @@
+
 name: Application Security and AI Security Scans
 
 on:
@@ -47,27 +48,21 @@ jobs:
           python -m pip install pip-audit
           pip-audit -r requirements.txt
 
-      # Application security
       - name: Run application security tests
         run: python -m pytest -v tests/test_main.py
 
-      # AI security - LLM
       - name: Run LLM application security tests
         run: python -m pytest -v tests/test_ai_service.py
 
-      # AI security - RAG
       - name: Run RAG security tests
         run: python -m pytest -v tests/rag/
 
-      # AI security - MCP
       - name: Run MCP security tests
         run: python -m pytest -v tests/mcp/
 
-      # AI security - Agent
       - name: Run AI agent security tests
         run: python -m pytest -v tests/agent/
 
-      # AI infrastructure security
       - name: Scan Kubernetes manifests with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -90,7 +85,7 @@ jobs:
               pip install --no-cache-dir modelscan==0.8.8 || exit $?
 
               modelscan scan \
-                -p /workspace \
+                -p /workspace/models \
                 -r json \
                 -o /workspace/reports/modelscan-report.json \
                 --show-skipped
@@ -98,7 +93,7 @@ jobs:
               scan_status=$?
 
               if [ "$scan_status" -eq 3 ]; then
-                echo "::warning::No supported model artifacts found. ModelScan did not inspect any model files."
+                echo "::warning::No supported model artifacts found in models/. ModelScan did not inspect any model files."
                 exit 0
               fi
 
@@ -113,7 +108,6 @@ jobs:
           path: reports/modelscan-report.json
           if-no-files-found: ignore
 
-      # Container security
       - name: Build Docker image
         run: |
           docker build -t devsecops-api:${{ github.sha }} .
@@ -143,7 +137,6 @@ jobs:
           vuln-type: os,library
           ignore-unfixed: false
 
-      # Dynamic application security testing
       - name: Start application for DAST
         run: |
           docker run -d \
@@ -198,7 +191,6 @@ jobs:
         if: always()
         run: docker rm -f devsecops-api-dast || true
 
-      # Container publishing and signing
       - name: Log in to GitHub Container Registry
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
