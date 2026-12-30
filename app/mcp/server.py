@@ -2,20 +2,37 @@ from functools import wraps
 
 from mcp.server import MCPServer
 
-from app.mcp.security import authorize_tool
+from app.mcp.audit import log_tool_event
+from app.mcp.security import (
+    ToolAuthorizationError,
+    authorize_tool,
+)
 
 
 mcp = MCPServer("DevSecOps Security Server")
 
 
 def require_tool_authorization(tool_name: str):
-    """Enforce authorization before executing an MCP tool."""
+    """Authorize and audit MCP tool execution."""
 
     def decorator(function):
         @wraps(function)
         def wrapper(*args, **kwargs):
-            authorize_tool(tool_name)
-            return function(*args, **kwargs)
+            try:
+                authorize_tool(tool_name)
+                log_tool_event(tool_name, "authorized")
+            except ToolAuthorizationError:
+                log_tool_event(tool_name, "rejected")
+                raise
+
+            try:
+                result = function(*args, **kwargs)
+            except Exception:
+                log_tool_event(tool_name, "failed")
+                raise
+
+            log_tool_event(tool_name, "completed")
+            return result
 
         return wrapper
 
