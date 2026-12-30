@@ -76,3 +76,10 @@ def test_only_approved_tools_are_registered():
     }
 
     assert registered_tools == ALLOWED_TOOLS
+
+def test_mcp_server_defaults_to_stdio_transport():
+    import inspect
+
+    signature = inspect.signature(mcp.run)
+
+    assert signature.parameters["transport"].default == "stdio"
