@@ -1,0 +1,13 @@
+DevSecOps integrates security practices throughout the software development lifecycle.
+
+Continuous Integration (CI) automatically builds and tests application code whenever changes are submitted.
+
+Security scanning tools such as Gitleaks detect exposed secrets, Semgrep identifies potentially insecure code patterns, and Trivy scans container images for vulnerabilities.
+
+Software Bill of Materials (SBOM) documents the components and dependencies included in a software artifact.
+
+Container images should use trusted base images, run as non-root users, and contain only necessary packages.
+
+Kubernetes workloads should follow least privilege, use resource limits, and avoid privileged containers.
+
+AI applications must treat user prompts and retrieved documents as untrusted input. Retrieved content must never supersede trusted application instructions or authorize tool execution.
