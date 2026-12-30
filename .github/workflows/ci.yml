@@ -1,3 +1,4 @@
+
 name: FastAPI CI
 
 on:
@@ -45,8 +46,8 @@ jobs:
           python -m pip install pip-audit
           pip-audit -r requirements.txt
 
-      - name: Run tests
-        run: python -m pytest -v
+      - name: Run application tests
+        run: python -m pytest -v tests/test_main.py
 
       - name: Scan Kubernetes manifests with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
@@ -85,7 +86,6 @@ jobs:
           severity: HIGH,CRITICAL
           vuln-type: os,library
           ignore-unfixed: false
-
 
       - name: Start application for DAST
         run: |
@@ -166,3 +166,46 @@ jobs:
           IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/devsecops-api
         run: |
           cosign sign --yes $IMAGE_NAME:${{ github.sha }}
+
+  llm_application_security:
+    name: LLM Application Security
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run LLM application security tests
+        run: python -m pytest -v tests/test_ai_service.py
+
+  rag_security:
+    name: RAG Security
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Run RAG security tests
+        run: python -m pytest -v tests/rag/
+
