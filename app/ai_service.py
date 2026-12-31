@@ -1,11 +1,18 @@
-
+import os
 import re
 
 import httpx
 
 
-OLLAMA_URL = "http://127.0.0.1:11434"
-OLLAMA_MODEL = "qwen2.5:3b"
+OLLAMA_URL = os.getenv(
+    "OLLAMA_URL",
+    "http://127.0.0.1:11434",
+).rstrip("/")
+
+OLLAMA_MODEL = os.getenv(
+    "OLLAMA_MODEL",
+    "qwen2.5:3b",
+)
 
 MAX_PROMPT_LENGTH = 2000
 MAX_RESPONSE_LENGTH = 8000
@@ -88,7 +95,6 @@ def validate_model_output(content: str) -> str:
             "Model response exceeds maximum allowed length"
         )
 
-    # Allow normal formatting, including tabs and newlines.
     if any(
         ord(character) < 32 and character not in "\t\n\r"
         for character in content
@@ -144,4 +150,3 @@ async def ask_model(prompt: str) -> str:
         content = message.get("content")
 
         return validate_model_output(content)
-

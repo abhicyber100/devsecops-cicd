@@ -1,10 +1,8 @@
 import httpx
 
+from app.ai_service import OLLAMA_MODEL, OLLAMA_URL
 from app.rag.retriever import retrieve
 
-
-OLLAMA_URL = "http://127.0.0.1:11434"
-OLLAMA_MODEL = "qwen2.5:3b"
 
 RAG_SYSTEM_PROMPT = """
 You are an assistant in a DevSecOps demonstration application.

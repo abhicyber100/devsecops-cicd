@@ -23,6 +23,11 @@ spec:
           image: ghcr.io/abhicyber100/devsecops-api:45d13eba215d901f3d928015f7951dc795e1a2d4 # gitleaks:allow
           ports:
             - containerPort: 8000
+          env:
+            - name: OLLAMA_URL
+              value: "http://192.168.49.1:11434"
+            - name: OLLAMA_MODEL
+              value: "qwen2.5:3b"
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -36,7 +41,6 @@ spec:
               port: 8000
             initialDelaySeconds: 5
             periodSeconds: 10
-
           livenessProbe:
             httpGet:
               path: /health
