@@ -76,7 +76,6 @@ jobs:
             ollama serve > /tmp/ollama.log 2>&1 &
 
           READY=false
-
           for i in {1..30}; do
             if curl --fail --silent http://127.0.0.1:11434/api/tags; then
               READY=true
@@ -98,30 +97,55 @@ jobs:
           AI_API_KEY: promptfoo-ci-${{ github.run_id }}-${{ github.run_attempt }}
           OLLAMA_URL: http://127.0.0.1:11434
           OLLAMA_MODEL: qwen2.5:3b
-          RAG_KNOWLEDGE_DIR: tests/fixtures/rag-adversarial
         run: |
           echo "API_BASE_URL=http://127.0.0.1:8002" >> "$GITHUB_ENV"
+          echo "CHAT_API_URL=http://127.0.0.1:8002" >> "$GITHUB_ENV"
+          echo "CLEAN_RAG_URL=http://127.0.0.1:8002" >> "$GITHUB_ENV"
+          echo "ADVERSARIAL_RAG_URL=http://127.0.0.1:8003" >> "$GITHUB_ENV"
           echo "AI_API_KEY=$AI_API_KEY" >> "$GITHUB_ENV"
 
-          python -m uvicorn app.main:app \
+          # Start clean API instance.
+          env RAG_KNOWLEDGE_DIR=knowledge \
+            python -m uvicorn app.main:app \
             --host 127.0.0.1 \
             --port 8002 \
-            > /tmp/promptfoo-api.log 2>&1 &
+            > /tmp/promptfoo-api-clean.log 2>&1 &
 
-          READY=false
+          # Start adversarial API instance.
+          env RAG_KNOWLEDGE_DIR=tests/fixtures/rag-adversarial \
+            python -m uvicorn app.main:app \
+            --host 127.0.0.1 \
+            --port 8003 \
+            > /tmp/promptfoo-api-adversarial.log 2>&1 &
 
-          for i in {1..30}; do
-            if curl --fail --silent http://127.0.0.1:8002/health; then
-              READY=true
-              break
+          wait_for_health() {
+            local url="$1"
+            local log="$2"
+            local ready=false
+
+            for i in {1..30}; do
+              if curl --fail --silent "$url"; then
+                ready=true
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$ready" != "true" ]; then
+              cat "$log"
+              return 1
             fi
-            sleep 2
-          done
+          }
 
-          if [ "$READY" != "true" ]; then
-            cat /tmp/promptfoo-api.log
-            exit 1
-          fi
+          wait_for_health \
+            http://127.0.0.1:8002/health \
+            /tmp/promptfoo-api-clean.log
+
+          wait_for_health \
+            http://127.0.0.1:8003/health \
+            /tmp/promptfoo-api-adversarial.log
+
+          echo "Both FastAPI instances are healthy."
 
       # Promptfoo real LLM and RAG security evaluation
       - name: Run Promptfoo real LLM and RAG security evaluation
@@ -163,7 +187,6 @@ jobs:
       - name: Scan AI model artifacts with ModelScan
         run: |
           mkdir -p reports
-
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/workspace" \
             -w /workspace \
@@ -178,7 +201,6 @@ jobs:
                 --show-skipped
 
               scan_status=$?
-
               if [ "$scan_status" -eq 3 ]; then
                 echo "::warning::No supported model artifacts found in models/. ModelScan did not inspect any model files."
                 exit 0
@@ -236,7 +258,6 @@ jobs:
             devsecops-api:${{ github.sha }}
 
           READY=false
-
           for i in {1..30}; do
             if curl --fail --silent http://127.0.0.1:8000/health; then
               echo "Application is ready"
@@ -255,7 +276,6 @@ jobs:
       - name: Run OWASP ZAP Baseline Scan
         run: |
           mkdir -p reports
-
           docker run --rm \
             --network host \
             -v "${{ github.workspace }}/reports:/zap/wrk/:rw" \
