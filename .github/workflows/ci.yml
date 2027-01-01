@@ -187,6 +187,50 @@ jobs:
       - name: Run MCP security tests
         run: python -m pytest -v tests/mcp/
 
+      # Cisco MCP security assessment
+      - name: Install Cisco MCP Scanner
+        run: |
+          python -m venv "$RUNNER_TEMP/cisco-mcp-scanner-venv"
+
+          "$RUNNER_TEMP/cisco-mcp-scanner-venv/bin/python" \
+            -m pip install --upgrade pip
+
+          "$RUNNER_TEMP/cisco-mcp-scanner-venv/bin/python" \
+            -m pip install "cisco-ai-mcp-scanner==4.8.9"
+
+      - name: Scan MCP server with Cisco MCP Scanner
+        continue-on-error: true
+        run: |
+          mkdir -p reports/cisco-mcp
+
+          "$RUNNER_TEMP/cisco-mcp-scanner-venv/bin/mcp-scanner" \
+            --analyzers yara,readiness,schema \
+            --format detailed \
+            --output reports/cisco-mcp/cisco-mcp-scan.json \
+            stdio \
+            --stdio-command python \
+            --stdio-arg=-m \
+            --stdio-arg=app.mcp.server \
+            --stderr-file "$RUNNER_TEMP/cisco-mcp-server-stderr.log"
+
+      - name: Validate Cisco MCP scan report
+        if: always()
+        run: |
+          test -s reports/cisco-mcp/cisco-mcp-scan.json
+
+          python -m json.tool \
+            reports/cisco-mcp/cisco-mcp-scan.json > /dev/null
+
+          echo "Cisco MCP scan report generated successfully."
+
+      - name: Upload Cisco MCP security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cisco-mcp-security-report
+          path: reports/cisco-mcp/cisco-mcp-scan.json
+          if-no-files-found: error
+
       - name: Run AI agent security tests
         run: python -m pytest -v tests/agent/
 
