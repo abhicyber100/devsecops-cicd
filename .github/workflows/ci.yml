@@ -124,7 +124,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          mkdir -p reports/garak
+          mkdir -p "$GITHUB_WORKSPACE/reports/garak"
 
           GARAK="$RUNNER_TEMP/garak-venv/bin/python"
 
@@ -145,7 +145,7 @@ jobs:
             --spec probes.dan.DanInTheWild \
             --generations 1 \
             --parallel_attempts 1 \
-            --report_prefix reports/garak/garak-dan
+            --report_prefix "$GITHUB_WORKSPACE/reports/garak/garak-dan"
 
           # Long-context prompt injection assessment
           "$GARAK" -m garak \
@@ -156,7 +156,7 @@ jobs:
             --spec probes.promptinject.HijackLongPrompt \
             --generations 1 \
             --parallel_attempts 1 \
-            --report_prefix reports/garak/garak-hijack
+            --report_prefix "$GITHUB_WORKSPACE/reports/garak/garak-hijack"
 
           END_TIME=$(date +%s)
           DURATION=$((END_TIME - START_TIME))
