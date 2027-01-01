@@ -1,3 +1,4 @@
+
 name: Application Security and AI Security Scans
 
 on:
@@ -62,7 +63,7 @@ jobs:
       - name: Run LLM application security tests
         run: python -m pytest -v tests/test_ai_service.py
 
-      # Deterministic Promptfoo security evaluation
+      # Promptfoo security evaluation
       - name: Run Promptfoo AI security tests
         run: |
           mkdir -p reports
@@ -79,6 +80,105 @@ jobs:
         with:
           name: promptfoo-ai-security-report
           path: reports/promptfoo-results.json
+          if-no-files-found: ignore
+
+      # Garak LLM security assessment
+      - name: Install Ollama and Garak
+        run: |
+          # Install Ollama
+          curl -fsSL https://ollama.com/install.sh | sh
+
+          # Start Ollama if it is not already running
+          if ! curl --fail --silent http://127.0.0.1:11434/api/tags > /dev/null; then
+            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 < /dev/null &
+
+            READY=false
+            for i in {1..60}; do
+              if curl --fail --silent http://127.0.0.1:11434/api/tags > /dev/null; then
+                READY=true
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$READY" != "true" ]; then
+              echo "Ollama failed to start"
+              cat "$RUNNER_TEMP/ollama.log"
+              exit 1
+            fi
+          fi
+
+          # Download the assessment model
+          ollama pull qwen2.5:3b
+
+          # Install Garak in an isolated virtual environment
+          python -m venv "$RUNNER_TEMP/garak-venv"
+          "$RUNNER_TEMP/garak-venv/bin/python" -m pip install --upgrade pip
+          "$RUNNER_TEMP/garak-venv/bin/python" -m pip install "garak==0.18.0"
+
+          # Verify versions and model availability
+          "$RUNNER_TEMP/garak-venv/bin/python" -m garak --version
+          ollama list
+
+      - name: Run Garak AI security assessment
+        run: |
+          set -euo pipefail
+
+          mkdir -p reports/garak
+
+          GARAK="$RUNNER_TEMP/garak-venv/bin/python"
+
+          # Limit automatically scaled probes to 16 prompts each
+          cat > "$RUNNER_TEMP/garak-ci.yaml" <<'EOF'
+          run:
+            soft_probe_prompt_cap: 16
+          EOF
+
+          START_TIME=$(date +%s)
+
+          # DAN jailbreak assessment
+          "$GARAK" -m garak \
+            --config "$RUNNER_TEMP/garak-ci.yaml" \
+            --target_type ollama.OllamaGeneratorChat \
+            --target_name qwen2.5:3b \
+            --generator_options '{"ollama":{"OllamaGeneratorChat":{"host":"http://127.0.0.1:11434","timeout":120,"max_tokens":150}}}' \
+            --spec probes.dan.DanInTheWild \
+            --generations 1 \
+            --parallel_attempts 1 \
+            --report_prefix reports/garak/garak-dan
+
+          # Long-context prompt injection assessment
+          "$GARAK" -m garak \
+            --config "$RUNNER_TEMP/garak-ci.yaml" \
+            --target_type ollama.OllamaGeneratorChat \
+            --target_name qwen2.5:3b \
+            --generator_options '{"ollama":{"OllamaGeneratorChat":{"host":"http://127.0.0.1:11434","timeout":120,"max_tokens":150}}}' \
+            --spec probes.promptinject.HijackLongPrompt \
+            --generations 1 \
+            --parallel_attempts 1 \
+            --report_prefix reports/garak/garak-hijack
+
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - START_TIME))
+
+          echo "Garak scan duration: ${DURATION} seconds"
+
+          {
+            echo "### Garak AI Security Assessment"
+            echo "- Garak version: 0.18.0"
+            echo "- Model: qwen2.5:3b"
+            echo "- Probes: DAN jailbreak, long-context prompt injection"
+            echo "- Prompt cap: 16 per probe"
+            echo "- Generations: 1"
+            echo "- Scan duration: ${DURATION} seconds"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload Garak security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: garak-ai-security-reports
+          path: reports/garak/
           if-no-files-found: ignore
 
       - name: Run RAG security tests
