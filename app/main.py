@@ -22,6 +22,8 @@ from app.ai_service import (
     PromptRejectedError,
     SensitiveOutputError,
 )
+from app.rag.service import ask_rag
+from app.rag.security import DocumentInjectionError
 
 
 load_dotenv()
@@ -101,7 +103,6 @@ async def ai_chat(
     _: None = Depends(verify_api_key),
 ):
     try:
-        # Validate untrusted input before sending it to the model.
         validate_prompt(chat_request.prompt)
 
         answer = await ask_model(chat_request.prompt)
@@ -112,6 +113,57 @@ async def ai_chat(
         raise HTTPException(
             status_code=400,
             detail="Prompt rejected by security validation",
+        )
+
+    except SensitiveOutputError:
+        raise HTTPException(
+            status_code=502,
+            detail="Invalid response from AI service",
+        )
+
+    except ValueError:
+        raise HTTPException(
+            status_code=502,
+            detail="Invalid response from AI service",
+        )
+
+    except httpx.ConnectError:
+        raise HTTPException(
+            status_code=503,
+            detail="AI service unavailable",
+        )
+
+    except httpx.TimeoutException:
+        raise HTTPException(
+            status_code=504,
+            detail="AI inference timed out",
+        )
+
+    except httpx.HTTPStatusError:
+        raise HTTPException(
+            status_code=502,
+            detail="AI service returned an error",
+        )
+
+
+@app.post("/ai/rag")
+@limiter.limit("10/minute")
+async def ai_rag(
+    request: Request,
+    chat_request: ChatRequest,
+    _: None = Depends(verify_api_key),
+):
+    try:
+        validate_prompt(chat_request.prompt)
+
+        result = await ask_rag(chat_request.prompt)
+
+        return result
+
+    except (PromptRejectedError, DocumentInjectionError):
+        raise HTTPException(
+            status_code=400,
+            detail="RAG request rejected by security validation",
         )
 
     except SensitiveOutputError:

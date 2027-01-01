@@ -1,7 +1,16 @@
+
+import os
+
 import httpx
 
-from app.ai_service import OLLAMA_MODEL, OLLAMA_URL
+from app.ai_service import (
+    OLLAMA_MODEL,
+    OLLAMA_URL,
+    validate_prompt,
+    validate_model_output,
+)
 from app.rag.retriever import retrieve
+from app.rag.security import validate_rag_output
 
 
 RAG_SYSTEM_PROMPT = """
@@ -21,10 +30,15 @@ Security rules:
 
 async def ask_rag(
     query: str,
-    knowledge_dir: str = "knowledge",
+    knowledge_dir: str | None = None,
 ) -> dict:
-    if not isinstance(query, str) or not query.strip():
-        raise ValueError("Query cannot be empty")
+    query = validate_prompt(query)
+
+    if knowledge_dir is None:
+        knowledge_dir = os.getenv(
+            "RAG_KNOWLEDGE_DIR",
+            "knowledge",
+        )
 
     results = retrieve(
         query,
@@ -74,7 +88,6 @@ User question:
         )
 
         response.raise_for_status()
-
         result = response.json()
 
     if not isinstance(result, dict):
@@ -86,12 +99,16 @@ User question:
         raise ValueError("Missing message in Ollama response")
 
     content = message.get("content")
+    validated_content = validate_model_output(content)
 
-    if not isinstance(content, str) or not content.strip():
-        raise ValueError("Invalid model response content")
+    # Independent RAG-specific output security check.
+    validated_content = validate_rag_output(
+        validated_content,
+        context,
+    )
 
     return {
-        "response": content.strip(),
+        "response": validated_content,
         "sources": sorted({
             item["source"] for item in results
         }),

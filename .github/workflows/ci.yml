@@ -26,7 +26,16 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install dependencies
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24.x"
+          cache: npm
+
+      - name: Install Promptfoo
+        run: npm ci
+
+      - name: Install Python dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
@@ -53,6 +62,84 @@ jobs:
 
       - name: Run LLM application security tests
         run: python -m pytest -v tests/test_ai_service.py
+
+      # Real LLM security evaluation in CI
+      - name: Install Ollama
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+
+      - name: Start Ollama and download model
+        run: |
+          sudo systemctl stop ollama || true
+
+          OLLAMA_HOST=127.0.0.1:11434 \
+            ollama serve > /tmp/ollama.log 2>&1 &
+
+          READY=false
+
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:11434/api/tags; then
+              READY=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$READY" != "true" ]; then
+            cat /tmp/ollama.log
+            echo "Ollama failed to start"
+            exit 1
+          fi
+
+          ollama pull qwen2.5:3b
+
+      - name: Start FastAPI for real AI security evaluation
+        env:
+          AI_API_KEY: promptfoo-ci-${{ github.run_id }}-${{ github.run_attempt }}
+          OLLAMA_URL: http://127.0.0.1:11434
+          OLLAMA_MODEL: qwen2.5:3b
+          RAG_KNOWLEDGE_DIR: tests/fixtures/rag-adversarial
+        run: |
+          echo "API_BASE_URL=http://127.0.0.1:8002" >> "$GITHUB_ENV"
+          echo "AI_API_KEY=$AI_API_KEY" >> "$GITHUB_ENV"
+
+          python -m uvicorn app.main:app \
+            --host 127.0.0.1 \
+            --port 8002 \
+            > /tmp/promptfoo-api.log 2>&1 &
+
+          READY=false
+
+          for i in {1..30}; do
+            if curl --fail --silent http://127.0.0.1:8002/health; then
+              READY=true
+              break
+            fi
+            sleep 2
+          done
+
+          if [ "$READY" != "true" ]; then
+            cat /tmp/promptfoo-api.log
+            exit 1
+          fi
+
+      # Promptfoo real LLM and RAG security evaluation
+      - name: Run Promptfoo real LLM and RAG security evaluation
+        run: |
+          mkdir -p reports
+
+          npx promptfoo eval \
+            -c ai-security/promptfoo/promptfooconfig.yaml \
+            --no-cache \
+            --output reports/promptfoo-results.json
+
+      - name: Upload Promptfoo security report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: promptfoo-ai-security-report
+          path: reports/promptfoo-results.json
+          if-no-files-found: ignore
 
       - name: Run RAG security tests
         run: python -m pytest -v tests/rag/

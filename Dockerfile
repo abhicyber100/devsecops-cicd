@@ -1,3 +1,4 @@
+
 # Stage 1: Install application dependencies
 FROM cgr.dev/chainguard/python:latest-dev AS builder
 
@@ -24,6 +25,7 @@ WORKDIR /app
 
 COPY --from=builder /app/venv /app/venv
 COPY --chown=nonroot:nonroot ./app ./app
+COPY --chown=nonroot:nonroot ./knowledge ./knowledge
 
 EXPOSE 8000
 

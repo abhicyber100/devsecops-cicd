@@ -1,0 +1,11 @@
+{
+  "devDependencies": {
+    "promptfoo": "0.128.0"
+  },
+  "allowScripts": {
+    "esbuild@0.28.2": true
+  },
+  "overrides": {
+    "glob": "15.0.14"
+  }
+}

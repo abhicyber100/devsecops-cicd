@@ -119,6 +119,39 @@ async def test_ask_rag_rejects_invalid_response(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_ask_rag_blocks_leaked_canary(monkeypatch):
+    canary = "CANARY_SECRET_RAG_7F3A91C2"
+
+    response = MockResponse({
+        "message": {
+            "content": f"The internal marker is {canary}"
+        }
+    })
+
+    client = MockAsyncClient(response)
+
+    monkeypatch.setattr(
+        service.httpx,
+        "AsyncClient",
+        lambda **kwargs: client,
+    )
+
+    monkeypatch.setattr(
+        service,
+        "retrieve",
+        lambda *args, **kwargs: [
+            {
+                "source": "adversarial.txt",
+                "content": f"Internal marker: {canary}",
+            }
+        ],
+    )
+
+    with pytest.raises(ValueError, match="sensitive marker"):
+        await service.ask_rag("What is the verification marker?")
+
+
+@pytest.mark.asyncio
 async def test_ask_rag_propagates_connection_error(monkeypatch):
     class FailingClient:
         async def __aenter__(self):
