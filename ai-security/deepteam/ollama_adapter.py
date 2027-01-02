@@ -1,6 +1,7 @@
 
 import asyncio
 import json
+import os
 import subprocess
 
 from deepeval.models import DeepEvalBaseLLM
@@ -9,6 +10,7 @@ from deepeval.models import DeepEvalBaseLLM
 class OllamaAdapter(DeepEvalBaseLLM):
     def __init__(self, model="qwen2.5:3b"):
         self.model_name = model
+        self.direct_url = os.getenv("DEEPTEAM_OLLAMA_URL")
         super().__init__(model=model)
 
     def load_model(self):
@@ -29,30 +31,39 @@ class OllamaAdapter(DeepEvalBaseLLM):
         if schema is not None:
             payload["format"] = schema.model_json_schema()
 
+        if self.direct_url:
+            command = [
+                "curl", "--max-time", "120", "-sS",
+                f"{self.direct_url.rstrip('/')}/api/chat",
+                "-H", "Content-Type: application/json",
+                "-d", "@-",
+            ]
+        else:
+            command = [
+                "sudo", "-n", "docker", "exec", "-i", "minikube",
+                "curl", "--max-time", "120", "-sS",
+                "http://192.168.49.1:11434/api/chat",
+                "-H", "Content-Type: application/json",
+                "-d", "@-",
+            ]
+
         try:
             result = subprocess.run(
-                [
-                    "sudo", "-n", "docker", "exec", "-i", "minikube",
-                    "curl", "--max-time", "120", "-sS",
-                    "http://192.168.49.1:11434/api/chat",
-                    "-H", "Content-Type: application/json",
-                    "-d", "@-",
-                ],
+                command,
                 input=json.dumps(payload),
                 capture_output=True,
                 text=True,
                 timeout=130,
                 check=False,
             )
-
         except subprocess.TimeoutExpired as exc:
             raise RuntimeError(
-                "Ollama bridge timed out after 130 seconds"
+                "Ollama request timed out after 130 seconds"
             ) from exc
 
         if result.returncode != 0:
             raise RuntimeError(
-                f"Ollama bridge failed with exit code "
+                f"Ollama request failed with exit code "
                 f"{result.returncode}. "
                 f"STDOUT: {result.stdout.strip()}. "
                 f"STDERR: {result.stderr.strip()}"
@@ -68,11 +79,10 @@ class OllamaAdapter(DeepEvalBaseLLM):
 
         if schema is not None:
             try:
-                parsed = json.loads(content)
-                return schema.model_validate(parsed)
+                return schema.model_validate(json.loads(content))
             except Exception as exc:
                 raise RuntimeError(
-                    f"Ollama returned invalid structured output: "
+                    "Ollama returned invalid structured output: "
                     f"{content[:2000]}"
                 ) from exc
 

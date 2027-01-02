@@ -32,6 +32,12 @@ jobs:
           node-version: "24.x"
           cache: npm
 
+      - name: Configure CI assessment environment
+        run: |
+          echo "AI_API_KEY=$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+          echo "DEEPTEAM_TELEMETRY_OPT_OUT=YES" >> "$GITHUB_ENV"
+          echo "DEEPEVAL_TELEMETRY_OPT_OUT=YES" >> "$GITHUB_ENV"
+
       - name: Install Promptfoo
         run: npm ci
 
@@ -41,12 +47,15 @@ jobs:
           pip install -r requirements.txt
 
       # Application security
+
       - name: Scan for secrets
+        id: gitleaks
         uses: gitleaks/gitleaks-action@v3
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run Semgrep SAST
+        id: semgrep
         run: |
           docker run --rm \
             -v "${GITHUB_WORKSPACE}:/src" \
@@ -54,27 +63,47 @@ jobs:
             semgrep scan --config auto --error /src/app/
 
       - name: Scan Python dependencies
+        id: pip_audit
         run: |
           python -m pip install pip-audit
           pip-audit -r requirements.txt
 
       - name: Run application security tests
+        id: app_tests
         run: python -m pytest -v tests/test_main.py
 
       # LLM application security
+
       - name: Run LLM application security tests
+        id: llm_tests
         run: python -m pytest -v tests/test_ai_service.py
 
       # Promptfoo AI security evaluation
+
       - name: Run Promptfoo AI security tests
+        id: promptfoo
         run: |
           mkdir -p reports
+
+          START_TIME=$(date +%s)
 
           npx promptfoo eval \
             -c ai-security/promptfoo/promptfooconfig.yaml \
             --no-cache \
             -j 1 \
             --output reports/promptfoo-results.json
+
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - START_TIME))
+
+          {
+            echo "### Promptfoo AI Security Assessment"
+            echo "- Promptfoo version: $(npx promptfoo --version)"
+            echo "- Configuration: ai-security/promptfoo/promptfooconfig.yaml"
+            echo "- Results: reports/promptfoo-results.json"
+            echo "- Scan duration: ${DURATION} seconds"
+            echo "- Assessment status: COMPLETED"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Promptfoo security report
         if: always()
@@ -85,39 +114,51 @@ jobs:
           if-no-files-found: ignore
 
       # Garak LLM security assessment
+
       - name: Install Ollama and Garak
         run: |
           curl -fsSL https://ollama.com/install.sh | sh
 
-          if ! curl --fail --silent http://127.0.0.1:11434/api/tags > /dev/null; then
-            nohup ollama serve > "$RUNNER_TEMP/ollama.log" 2>&1 < /dev/null &
+          # Stop any installer-started service so Ollama can
+          # be restarted with a Docker-accessible bind address.
+          sudo systemctl stop ollama.service || true
 
-            READY=false
-            for i in {1..60}; do
-              if curl --fail --silent http://127.0.0.1:11434/api/tags > /dev/null; then
-                READY=true
-                break
-              fi
-              sleep 2
-            done
+          export OLLAMA_HOST=0.0.0.0:11434
+          echo "OLLAMA_HOST=0.0.0.0:11434" >> "$GITHUB_ENV"
 
-            if [ "$READY" != "true" ]; then
-              echo "Ollama failed to start"
-              cat "$RUNNER_TEMP/ollama.log"
-              exit 1
+          nohup ollama serve \
+            > "$RUNNER_TEMP/ollama.log" 2>&1 < /dev/null &
+
+          READY=false
+          for i in {1..60}; do
+            if curl --fail --silent \
+              http://127.0.0.1:11434/api/tags > /dev/null; then
+              READY=true
+              break
             fi
+            sleep 2
+          done
+
+          if [ "$READY" != "true" ]; then
+            echo "Ollama failed to start"
+            cat "$RUNNER_TEMP/ollama.log"
+            exit 1
           fi
 
           ollama pull qwen2.5:3b
 
           python -m venv "$RUNNER_TEMP/garak-venv"
-          "$RUNNER_TEMP/garak-venv/bin/python" -m pip install --upgrade pip
-          "$RUNNER_TEMP/garak-venv/bin/python" -m pip install "garak==0.18.0"
+          "$RUNNER_TEMP/garak-venv/bin/python" \
+            -m pip install --upgrade pip
+
+          "$RUNNER_TEMP/garak-venv/bin/python" \
+            -m pip install "garak==0.18.0"
 
           "$RUNNER_TEMP/garak-venv/bin/python" -m garak --version
           ollama list
 
       - name: Run Garak AI security assessment
+        id: garak
         run: |
           set -euo pipefail
 
@@ -165,6 +206,7 @@ jobs:
             echo "- Prompt cap: 16 per probe"
             echo "- Generations: 1"
             echo "- Scan duration: ${DURATION} seconds"
+            echo "- Assessment status: COMPLETED"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Garak security reports
@@ -175,15 +217,35 @@ jobs:
           path: reports/garak/
           if-no-files-found: ignore
 
+      # DeepTeam AI security assessment
+
+      - name: Install DeepTeam
+        run: |
+          python -m venv "$RUNNER_TEMP/deepteam-venv"
+
+          "$RUNNER_TEMP/deepteam-venv/bin/python" \
+            -m pip install --upgrade pip
+
+          "$RUNNER_TEMP/deepteam-venv/bin/python" \
+            -m pip install "deepteam==1.0.10" httpx python-dotenv
+
+          "$RUNNER_TEMP/deepteam-venv/bin/python" \
+            -c "import deepteam, deepeval; print('DeepTeam dependencies ready')"
+
       # RAG security
+
       - name: Run RAG security tests
+        id: rag_tests
         run: python -m pytest -v tests/rag/
 
       # MCP security
+
       - name: Run MCP security tests
+        id: mcp_tests
         run: python -m pytest -v tests/mcp/
 
       # Cisco MCP security assessment
+
       - name: Install Cisco MCP Scanner
         run: |
           python -m venv "$RUNNER_TEMP/cisco-mcp-scanner-venv"
@@ -195,6 +257,7 @@ jobs:
             -m pip install "cisco-ai-mcp-scanner==4.8.9"
 
       - name: Scan MCP server with Cisco MCP Scanner
+        id: cisco_scan
         continue-on-error: true
         run: |
           mkdir -p reports/cisco-mcp
@@ -210,6 +273,7 @@ jobs:
             --stderr-file "$RUNNER_TEMP/cisco-mcp-server-stderr.log"
 
       - name: Validate Cisco MCP scan report
+        id: cisco_validate
         if: always()
         run: |
           test -s reports/cisco-mcp/cisco-mcp-scan.json
@@ -228,11 +292,15 @@ jobs:
           if-no-files-found: error
 
       # AI agent security
+
       - name: Run AI agent security tests
+        id: agent_tests
         run: python -m pytest -v tests/agent/
 
       # Kubernetes infrastructure security
+
       - name: Scan Kubernetes manifests with Trivy
+        id: trivy_k8s
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           scan-type: config
@@ -242,7 +310,9 @@ jobs:
           severity: HIGH,CRITICAL
 
       # AI supply-chain security: ModelScan
+
       - name: Scan AI model artifacts with ModelScan
+        id: modelscan
         run: |
           mkdir -p reports
 
@@ -278,6 +348,7 @@ jobs:
           if-no-files-found: ignore
 
       # AI supply-chain security: Fickling
+
       - name: Install Fickling
         run: |
           python -m venv "$RUNNER_TEMP/fickling-venv"
@@ -291,6 +362,7 @@ jobs:
           "$RUNNER_TEMP/fickling-venv/bin/fickling" --version
 
       - name: Run Fickling AI supply-chain assessment
+        id: fickling
         run: |
           set -euo pipefail
 
@@ -360,12 +432,16 @@ jobs:
           if-no-files-found: ignore
 
       # Container build
+
       - name: Build Docker image
+        id: docker_build
         run: |
           docker build -t devsecops-api:${{ github.sha }} .
 
       # Software Bill of Materials
+
       - name: Generate SBOM with Syft
+        id: syft
         uses: anchore/sbom-action@v0.24.3
         with:
           image: devsecops-api:${{ github.sha }}
@@ -374,6 +450,7 @@ jobs:
           upload-artifact: false
 
       - name: Upload SBOM artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: devsecops-api-sbom
@@ -381,7 +458,9 @@ jobs:
           if-no-files-found: error
 
       # Container image security
+
       - name: Scan Docker image with Trivy
+        id: trivy_image
         uses: aquasecurity/trivy-action@v0.36.0
         with:
           image-ref: devsecops-api:${{ github.sha }}
@@ -392,7 +471,9 @@ jobs:
           ignore-unfixed: false
 
       # Dynamic application security testing
+
       - name: Start application for DAST
+        id: start_app
         run: |
           docker run -d \
             --name devsecops-api-dast \
@@ -400,6 +481,10 @@ jobs:
             --security-opt=no-new-privileges:true \
             --read-only \
             --tmpfs /tmp:rw,noexec,nosuid,size=64m \
+            --add-host=host.docker.internal:host-gateway \
+            -e AI_API_KEY="$AI_API_KEY" \
+            -e OLLAMA_URL=http://host.docker.internal:11434 \
+            -e OLLAMA_MODEL=qwen2.5:3b \
             -p 8000:8000 \
             devsecops-api:${{ github.sha }}
 
@@ -419,9 +504,36 @@ jobs:
             exit 1
           fi
 
+      # DeepTeam assessment against the real application
+
+      - name: Run DeepTeam AI security assessment
+        id: deepteam
+        run: |
+          set -euo pipefail
+
+          DEEPTEAM="$RUNNER_TEMP/deepteam-venv/bin/python"
+
+          DEEPTEAM_OLLAMA_URL=http://127.0.0.1:11434 \
+          DEEPTEAM_TARGET_URL=http://127.0.0.1:8000 \
+          AI_API_KEY="$AI_API_KEY" \
+          DEEPTEAM_TELEMETRY_OPT_OUT=YES \
+          DEEPEVAL_TELEMETRY_OPT_OUT=YES \
+          "$DEEPTEAM" ai-security/deepteam/run_assessment.py
+
+      - name: Upload DeepTeam security reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepteam-ai-security-reports
+          path: reports/deepteam/
+          if-no-files-found: ignore
+
       - name: Run OWASP ZAP Baseline Scan
+        id: zap
         run: |
           mkdir -p reports
+
+          START_TIME=$(date +%s)
 
           docker run --rm \
             --network host \
@@ -433,20 +545,37 @@ jobs:
             -r zap-report.html \
             -J zap-report.json
 
+          END_TIME=$(date +%s)
+          DURATION=$((END_TIME - START_TIME))
+
+          {
+            echo "### OWASP ZAP DAST Assessment"
+            echo "- Target: http://127.0.0.1:8000"
+            echo "- Scan type: Baseline"
+            echo "- Reports: reports/zap-report.json and reports/zap-report.html"
+            echo "- Scan duration: ${DURATION} seconds"
+            echo "- Assessment status: COMPLETED"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Upload ZAP Reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: zap-dast-reports
-          path: reports/
+          path: |
+            reports/zap-report.json
+            reports/zap-report.html
           if-no-files-found: ignore
 
       - name: Cleanup DAST container
+        id: cleanup
         if: always()
         run: docker rm -f devsecops-api-dast || true
 
       # Container registry deployment
+
       - name: Log in to GitHub Container Registry
+        id: ghcr_login
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: docker/login-action@v3
         with:
@@ -455,6 +584,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Push Docker image to GHCR
+        id: ghcr_push
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           IMAGE_NAME=ghcr.io/${{ github.repository_owner }}/devsecops-api
@@ -462,13 +592,231 @@ jobs:
           docker push $IMAGE_NAME:${{ github.sha }}
 
       # Container image signing
+
       - name: Install Cosign
+        id: cosign_install
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: sigstore/cosign-installer@v4.0.0
 
       - name: Sign Docker image with Cosign
+        id: cosign_sign
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           IMAGE_NAME: ghcr.io/${{ github.repository_owner }}/devsecops-api
         run: |
           cosign sign --yes $IMAGE_NAME:${{ github.sha }}
+
+      # Consolidated assessment summary
+
+      - name: Publish consolidated security assessment overview
+        if: always()
+        env:
+          JOB_STATUS: ${{ job.status }}
+          GITLEAKS_STATUS: ${{ steps.gitleaks.outcome }}
+          SEMGREP_STATUS: ${{ steps.semgrep.outcome }}
+          PIP_AUDIT_STATUS: ${{ steps.pip_audit.outcome }}
+          APP_TESTS_STATUS: ${{ steps.app_tests.outcome }}
+          LLM_TESTS_STATUS: ${{ steps.llm_tests.outcome }}
+          PROMPTFOO_STATUS: ${{ steps.promptfoo.outcome }}
+          GARAK_STATUS: ${{ steps.garak.outcome }}
+          RAG_STATUS: ${{ steps.rag_tests.outcome }}
+          MCP_TESTS_STATUS: ${{ steps.mcp_tests.outcome }}
+          CISCO_STATUS: ${{ steps.cisco_scan.outcome }}
+          CISCO_VALIDATE_STATUS: ${{ steps.cisco_validate.outcome }}
+          AGENT_STATUS: ${{ steps.agent_tests.outcome }}
+          TRIVY_K8S_STATUS: ${{ steps.trivy_k8s.outcome }}
+          MODELSCAN_STATUS: ${{ steps.modelscan.outcome }}
+          FICKLING_STATUS: ${{ steps.fickling.outcome }}
+          BUILD_STATUS: ${{ steps.docker_build.outcome }}
+          SYFT_STATUS: ${{ steps.syft.outcome }}
+          TRIVY_IMAGE_STATUS: ${{ steps.trivy_image.outcome }}
+          APP_START_STATUS: ${{ steps.start_app.outcome }}
+          DEEPTEAM_STATUS: ${{ steps.deepteam.outcome }}
+          ZAP_STATUS: ${{ steps.zap.outcome }}
+          GHCR_STATUS: ${{ steps.ghcr_push.outcome }}
+          COSIGN_STATUS: ${{ steps.cosign_sign.outcome }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          def status(value):
+              return value.upper() if value else "NOT RUN"
+
+          assessments = [
+              ("Gitleaks - Secret Scanning", "GITLEAKS_STATUS", "No dedicated report configured"),
+              ("Semgrep - SAST", "SEMGREP_STATUS", "Application source scan"),
+              ("pip-audit - Dependency Security", "PIP_AUDIT_STATUS", "Python dependency scan"),
+              ("Application Security Tests", "APP_TESTS_STATUS", "tests/test_main.py"),
+              ("LLM Application Security Tests", "LLM_TESTS_STATUS", "tests/test_ai_service.py"),
+              ("Promptfoo - AI Security", "PROMPTFOO_STATUS", "reports/promptfoo-results.json"),
+              ("Garak - LLM Security", "GARAK_STATUS", "reports/garak/"),
+              ("RAG Security Tests", "RAG_STATUS", "tests/rag/"),
+              ("MCP Security Tests", "MCP_TESTS_STATUS", "tests/mcp/"),
+              ("Cisco MCP Scanner", "CISCO_STATUS", "reports/cisco-mcp/cisco-mcp-scan.json"),
+              ("AI Agent Security Tests", "AGENT_STATUS", "tests/agent/"),
+              ("Trivy - Kubernetes Configuration", "TRIVY_K8S_STATUS", "k8s/"),
+              ("ModelScan - AI Supply Chain", "MODELSCAN_STATUS", "reports/modelscan-report.json"),
+              ("Fickling - AI Supply Chain", "FICKLING_STATUS", "reports/fickling/fickling-report.json"),
+              ("Docker Build", "BUILD_STATUS", "Container build"),
+              ("Syft - SBOM", "SYFT_STATUS", "sbom.spdx.json"),
+              ("Trivy - Container Image", "TRIVY_IMAGE_STATUS", "Container vulnerability scan"),
+              ("Application Startup", "APP_START_STATUS", "http://127.0.0.1:8000"),
+              ("DeepTeam - AI Red Teaming", "DEEPTEAM_STATUS", "reports/deepteam/"),
+              ("OWASP ZAP - DAST", "ZAP_STATUS", "reports/zap-report.json"),
+              ("GHCR Image Push", "GHCR_STATUS", "GitHub Container Registry"),
+              ("Cosign Image Signing", "COSIGN_STATUS", "Container image signature"),
+          ]
+
+          lines = [
+              "## Application Security and AI Security Assessment Overview",
+              "",
+              f"**Overall job status:** {os.environ.get('JOB_STATUS', 'unknown').upper()}",
+              "",
+              "| Assessment | Execution status | Evidence |",
+              "|---|---|---|",
+          ]
+
+          for name, key, evidence in assessments:
+              result = status(os.environ.get(key, ""))
+              lines.append(f"| {name} | {result} | {evidence} |")
+
+          lines.extend([
+              "",
+              "### Detailed AI Security Results",
+              "",
+          ])
+
+          # Promptfoo
+          promptfoo_path = Path("reports/promptfoo-results.json")
+          if promptfoo_path.is_file():
+              try:
+                  data = json.loads(promptfoo_path.read_text())
+                  results = data.get("results", {})
+                  stats = results.get("stats", {}) if isinstance(results, dict) else {}
+                  lines.append("**Promptfoo**")
+                  if stats:
+                      lines.append(f"- Passed: {stats.get('successes', 'N/A')}")
+                      lines.append(f"- Failed: {stats.get('failures', 'N/A')}")
+                      lines.append(f"- Errors: {stats.get('errors', 'N/A')}")
+                  else:
+                      lines.append("- Evaluation report generated; inspect report for detailed metrics.")
+              except Exception:
+                  lines.append("- Report exists; detailed metrics could not be parsed.")
+
+          # Garak
+          garak_dir = Path("reports/garak")
+          if garak_dir.is_dir():
+              garak_files = list(garak_dir.glob("*"))
+              lines.append("")
+              lines.append("**Garak**")
+              lines.append(f"- Report files generated: {len(garak_files)}")
+              lines.append("- Model: qwen2.5:3b")
+              lines.append("- Probes: DAN jailbreak, long-context prompt injection")
+
+          # DeepTeam
+          deepteam_dir = Path("reports/deepteam")
+          if deepteam_dir.is_dir():
+              deepteam_files = sorted(deepteam_dir.glob("*.json"))
+              if deepteam_files:
+                  try:
+                      data = json.loads(deepteam_files[-1].read_text())
+                      metadata = data.get("metadata", {})
+                      lines.extend([
+                          "",
+                          "**DeepTeam**",
+                          f"- Model: {metadata.get('model', 'N/A')}",
+                          f"- Target: {metadata.get('endpoint', 'N/A')}",
+                          f"- Planned test cases: {metadata.get('planned_test_cases', 'N/A')}",
+                          f"- Actual test cases: {metadata.get('actual_test_cases', 'N/A')}",
+                          f"- Duration: {metadata.get('duration_seconds', 'N/A')} seconds",
+                          f"- Report: `{deepteam_files[-1]}`",
+                      ])
+                  except Exception:
+                      lines.append("- DeepTeam report exists but could not be parsed.")
+              else:
+                  lines.append("")
+                  lines.append("**DeepTeam:** No JSON assessment report found.")
+
+          # Fickling
+          fickling_path = Path("reports/fickling/fickling-report.json")
+          if fickling_path.is_file():
+              try:
+                  data = json.loads(fickling_path.read_text())
+                  metadata = data.get("metadata", {})
+                  lines.extend([
+                      "",
+                      "**Fickling**",
+                      f"- Artifacts found: {metadata.get('artifacts_found', 'N/A')}",
+                      f"- Artifacts scanned: {metadata.get('artifacts_scanned', 'N/A')}",
+                      f"- Potentially unsafe artifacts: {metadata.get('potentially_unsafe_artifacts', 'N/A')}",
+                      f"- Scan errors: {metadata.get('scan_errors', 'N/A')}",
+                  ])
+              except Exception:
+                  lines.append("- Fickling report exists but could not be parsed.")
+
+          # Cisco MCP Scanner
+          cisco_path = Path("reports/cisco-mcp/cisco-mcp-scan.json")
+          if cisco_path.is_file():
+              lines.extend([
+                  "",
+                  "**Cisco MCP Scanner**",
+                  "- Detailed JSON report generated.",
+                  f"- Report: `{cisco_path}`",
+                  f"- Report validation: {status(os.environ.get('CISCO_VALIDATE_STATUS', ''))}",
+              ])
+
+          # ModelScan
+          modelscan_path = Path("reports/modelscan-report.json")
+          if modelscan_path.is_file():
+              lines.extend([
+                  "",
+                  "**ModelScan**",
+                  "- JSON assessment report generated.",
+                  f"- Report: `{modelscan_path}`",
+              ])
+
+          # ZAP
+          zap_path = Path("reports/zap-report.json")
+          if zap_path.is_file():
+              lines.extend([
+                  "",
+                  "**OWASP ZAP**",
+                  "- JSON DAST report generated.",
+                  f"- Report: `{zap_path}`",
+              ])
+
+          # SBOM
+          sbom_path = Path("sbom.spdx.json")
+          if sbom_path.is_file():
+              try:
+                  data = json.loads(sbom_path.read_text())
+                  lines.extend([
+                      "",
+                      "**Syft SBOM**",
+                      f"- Components/packages: {len(data.get('packages', []))}",
+                      f"- Report: `{sbom_path}`",
+                  ])
+              except Exception:
+                  lines.append("- SBOM generated; component count unavailable.")
+
+          lines.extend([
+              "",
+              "### Interpretation",
+              "",
+              "- SUCCESS means the workflow step completed successfully.",
+              "- FAILURE means the step failed; inspect its logs.",
+              "- SKIPPED means the step was not executed.",
+              "- A successful scan does not necessarily mean zero findings.",
+              "- Review the uploaded JSON reports for actual security findings.",
+              "- A missing report is not evidence of a clean assessment.",
+          ])
+
+          with open(
+              os.environ["GITHUB_STEP_SUMMARY"],
+              "a",
+              encoding="utf-8",
+          ) as output:
+              output.write("\n".join(lines) + "\n")
+          PY
